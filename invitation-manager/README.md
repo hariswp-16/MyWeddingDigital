@@ -4,10 +4,16 @@ Dashboard **privat** untuk mengelola daftar tamu pernikahan dan menyiapkan pengi
 undangan personal melalui WhatsApp. Aplikasi ini **mandiri** — tidak mengakses, mengubah,
 atau bergantung pada proyek website undangan digital.
 
-> ⚠️ **Status integrasi website undangan:** BELUM terhubung. URL dasar dan pola tautan
-> personal sengaja dibiarkan dapat dikonfigurasi di menu **Pengaturan** dan baru diisi
-> **setelah** website undangan benar-benar dipublikasikan. Sampai saat itu, placeholder
-> `{link}` menampilkan teks penanda — tidak ada URL yang dikarang.
+> ✅ **Integrasi undangan (tahap 1):** halaman undangan kini **di-hosting di aplikasi
+> ini** (route publik `/u/{kode}`) dan dikelola dari menu **Undangan**. Sapaan
+> "Dear Tamu Undangan" / token `{nama}` pada halaman otomatis berganti dengan nama
+> tamu dari dashboard. Saat ini terpasang **template contoh** — template asli dari
+> Google Drive belum dapat diambil dari lingkungan ini; tempelkan HTML-nya lewat
+> menu Undangan (atau kirim file-nya) untuk dipakai.
+>
+> ⚠️ URL dasar untuk pesan WA tetap dikonfigurasi manual di menu **Pengaturan**
+> (bisa langsung memakai URL aplikasi ini via tombol "Gunakan URL aplikasi ini").
+> Tidak ada URL yang dikarang.
 
 ## Fitur
 
@@ -21,7 +27,12 @@ atau bergantung pada proyek website undangan digital.
   tetap manual oleh manusia**, tanpa API tidak resmi dan tanpa pengiriman otomatis.
 - ✔ Pencatatan manual status terkirim + petugas (Haris/Aul) untuk mencegah undangan
   terkirim dua kali (peringatan muncul bila tamu yang sudah terkirim dibuka lagi).
-- ⚙️ Pengaturan URL dasar + pola tautan personal (`{base_url}`, `{kode}`, `{nama}`).
+- 🖼 Halaman undangan terintegrasi: di-hosting di `/u/{kode}`, dibuka tamu tanpa
+  login, nama tamu menggantikan "Dear Tamu Undangan" / `{nama}` secara otomatis,
+  dan HTML-nya bisa diedit dari dashboard lengkap dengan pratinjau per tamu.
+- 🔗 Tombol salin tautan undangan personal untuk tiap tamu.
+- ⚙️ Pengaturan URL dasar + pola tautan personal (`{base_url}`, `{kode}`, `{nama}`),
+  termasuk tombol "Gunakan URL aplikasi ini".
 - 📱 Desain responsif untuk HP Android maupun desktop.
 
 ## Arsitektur
@@ -63,6 +74,13 @@ atau bergantung pada proyek website undangan digital.
 | `{base_url}` | pola tautan | URL dasar dari Pengaturan |
 | `{kode}` | pola tautan | kode unik 6 karakter milik tiap tamu |
 | `{nama}` | pola tautan | nama tamu (URL-encoded, untuk query string) |
+
+Pada **halaman undangan** (menu Undangan, dibuka tamu di `/u/{kode}`):
+
+| Token / frasa | Diganti dengan |
+|---|---|
+| `{nama}` | nama tamu (HTML-escaped) |
+| `Dear Tamu Undangan`, `Kepada Yth. Tamu Undangan`, `Tamu Undangan` | nama tamu — frasa sapaan umum diganti otomatis tanpa perlu token |
 
 ## Menjalankan
 
@@ -114,13 +132,22 @@ Budi Santoso,0812 3456 7890,Keluarga
 
 1. Login sebagai `haris` atau `aul`.
 2. Impor/isi daftar tamu, atur kelompoknya.
-3. Edit template pesan sekali di menu **Template**.
-4. Buka daftar tamu → klik **💬 WA** pada tamu → WhatsApp terbuka dengan pesan personal → tekan kirim di WhatsApp.
-5. Konfirmasi pencatatan → status menjadi "Terkirim oleh Haris/Aul" dan terlihat oleh pasangan Anda, sehingga tamu yang sama tidak dikirimi dua kali.
-6. Setelah website undangan tayang: isi URL dasar & pola tautan di **Pengaturan**; `{link}` langsung aktif di semua pesan.
+3. Siapkan halaman undangan di menu **Undangan** (tempel HTML template Anda; nama
+   tamu otomatis menggantikan "Dear Tamu Undangan" / `{nama}`).
+4. Di **Pengaturan**, klik "Gunakan URL aplikasi ini" (atau isi URL final Anda)
+   agar placeholder `{link}` pada pesan WA aktif.
+5. Edit template pesan WA sekali di menu **Template WA**.
+6. Buka daftar tamu → klik **💬 WA** pada tamu → WhatsApp terbuka dengan pesan
+   personal berisi tautan `/u/{kode}` miliknya → tekan kirim di WhatsApp.
+7. Konfirmasi pencatatan → status menjadi "Terkirim oleh Haris/Aul" dan terlihat
+   oleh pasangan Anda, sehingga tamu yang sama tidak dikirimi dua kali.
 
 ## Batasan yang disengaja
 
 - Tidak ada pengiriman otomatis / massal — setiap undangan dikirim manual lewat aplikasi WhatsApp pengguna.
 - Tidak ada integrasi API WhatsApp tidak resmi apa pun.
-- Tautan undangan personal baru berfungsi setelah URL website undangan yang sebenarnya dimasukkan.
+- Halaman undangan di `/u/{kode}` bersifat publik (tanpa login) karena memang
+  ditujukan untuk tamu; dashboard-nya sendiri tetap privat. Kode tamu acak
+  6 karakter sehingga tautan tidak mudah ditebak.
+- Placeholder `{link}` pada pesan WA baru berisi tautan nyata setelah URL dasar
+  diisi di Pengaturan (bisa langsung memakai URL aplikasi ini via tombolnya).

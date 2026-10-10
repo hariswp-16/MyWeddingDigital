@@ -86,6 +86,51 @@ function getTemplate() {
   return api.get('SELECT body, updated_at, updated_by FROM template WHERE id = 1');
 }
 
+function getInvitation() {
+  return api.get('SELECT html, updated_at, updated_by FROM invitation WHERE id = 1');
+}
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+// Frasa sapaan umum yang otomatis diganti nama tamu (selain token {nama}).
+const GREETING_PHRASES = [
+  'Dear Tamu Undangan',
+  'Kepada Yth. Tamu Undangan',
+  'Kepada Yth Tamu Undangan',
+  'Tamu Undangan yang Terhormat',
+  'Tamu Undangan Yang Terhormat',
+  'Tamu Undangan',
+];
+
+/** Ganti {nama} dan frasa "Dear Tamu Undangan" dengan nama tamu yang di-escape. */
+function personalizeInvitation(html, guestName) {
+  const safe = escapeHtml(guestName);
+  let out = String(html).split('{nama}').join(safe);
+  for (const phrase of GREETING_PHRASES) {
+    const re = new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    out = out.replace(re, safe);
+  }
+  return out;
+}
+
+function inviteErrorPage(status, title, message) {
+  return `<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)}</title>
+<style>
+  body{font-family:Georgia,serif;background:#f7f3ea;color:#3a332b;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;text-align:center;padding:20px}
+  .b{background:#fff;border:1px solid #e8dfc9;border-radius:16px;padding:36px 28px;max-width:420px;box-shadow:0 6px 24px rgba(58,51,43,.08)}
+  h1{font-size:1.3rem;font-weight:400;margin:0 0 10px}
+  p{color:#7c6f58;font-size:.95rem;line-height:1.7;margin:0}
+</style></head>
+<body><div class="b"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p></div></body></html>`;
+}
+
 function sendCookie(res, token) {
   const maxAge = SESSION_DAYS * 24 * 60 * 60;
   res.setHeader(
@@ -333,6 +378,51 @@ app.put('/api/template', requireAuth, (req, res) => {
   res.json({ ...getTemplate(), placeholders: PLACEHOLDERS });
 });
 
+// ---------- Halaman undangan (milik tamu, dikelola dari dashboard) ----------
+
+app.get('/api/invitation', requireAuth, (req, res) => {
+  res.json(getInvitation());
+});
+
+app.put('/api/invitation', requireAuth, (req, res) => {
+  const html = req.body && typeof req.body.html === 'string' ? req.body.html : '';
+  if (!html.trim()) return res.status(400).json({ error: 'Kode HTML undangan tidak boleh kosong.' });
+  if (html.length > 200000) return res.status(400).json({ error: 'HTML terlalu besar (maks 200 KB).' });
+  api.run('UPDATE invitation SET html = ?, updated_at = datetime(\'now\'), updated_by = ? WHERE id = 1',
+    [html, req.user.displayName]);
+  logActivity(req.user.username, 'invitation_edit', 'Memperbarui halaman undangan');
+  res.json(getInvitation());
+});
+
+// Tautan personal tamu: /u/{kode} atau /u?u={kode} (dipakai pola lama).
+app.get('/u/:code', (req, res) => {
+  const code = String(req.params.code || '').trim();
+  if (!/^[a-z0-9]{4,16}$/i.test(code)) {
+    return res.status(404).type('html')
+      .send(inviteErrorPage(404, 'Tautan tidak dikenali', 'Periksa kembali tautan undangan Anda, atau hubungi Haris & Aul.'));
+  }
+  const inv = getInvitation();
+  if (!inv || !String(inv.html).trim()) {
+    return res.status(503).type('html')
+      .send(inviteErrorPage(503, 'Undangan belum siap', 'Halaman undangan sedang disiapkan. Silakan buka kembali nanti.'));
+  }
+  const guest = api.get('SELECT * FROM guests WHERE code = ?', [code]);
+  if (!guest) {
+    return res.status(404).type('html')
+      .send(inviteErrorPage(404, 'Tautan tidak dikenali', 'Kode undangan ini tidak terdaftar. Hubungi Haris & Aul untuk tautan yang benar.'));
+  }
+  res.type('html').send(personalizeInvitation(inv.html, guest.name));
+});
+
+app.get('/u', (req, res) => {
+  const code = String(req.query.u || '').trim();
+  if (!code) {
+    return res.status(404).type('html')
+      .send(inviteErrorPage(404, 'Tautan tidak dikenali', 'Periksa kembali tautan undangan Anda.'));
+  }
+  res.redirect(`/u/${encodeURIComponent(code)}`);
+});
+
 app.post('/api/preview', requireAuth, (req, res) => {
   const { guestId, body } = req.body || {};
   const guest = api.get('SELECT * FROM guests WHERE id = ?', [guestId]);
@@ -372,6 +462,14 @@ app.put('/api/settings', requireAuth, (req, res) => {
   res.json(getSettings());
 });
 
+// Mendukung pola tautan "{base_url}/?u={kode}" dengan meneruskan ke /u/{kode}.
+// Didefinisikan SEBELUM static agar tidak kalah oleh index.html.
+app.get('/', (req, res) => {
+  const code = String(req.query.u || '').trim();
+  if (code) return res.redirect(`/u/${encodeURIComponent(code)}`);
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
 // ---------- Frontend statis ----------
 // no-store agar perubahan frontend selalu sampai ke pengguna (mencegah JS lama ter-cache).
 app.use(express.static(path.join(__dirname, 'public'), {
@@ -386,6 +484,9 @@ app.get('*', (req, res, next) => {
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Format data tidak valid.' });
+  }
   console.error(err);
   res.status(500).json({ error: 'Terjadi kesalahan pada server.' });
 });

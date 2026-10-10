@@ -206,7 +206,8 @@ function renderLogin() {
 const VIEWS = [
   { id: 'dashboard', label: '📊 Dashboard' },
   { id: 'guests', label: '👥 Tamu' },
-  { id: 'template', label: '✉️ Template' },
+  { id: 'invitation', label: '🖼 Undangan' },
+  { id: 'template', label: '✉️ Template WA' },
   { id: 'settings', label: '⚙️ Pengaturan' },
 ];
 
@@ -245,8 +246,51 @@ function setView(view) {
   state.view = view;
   $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === view));
   if (location.hash !== `#/${view}`) history.replaceState(null, '', `#/${view}`);
-  const router = { dashboard: renderDashboard, guests: renderGuests, template: renderTemplate, settings: renderSettings };
+  const router = { dashboard: renderDashboard, guests: renderGuests, invitation: renderInvitation, template: renderTemplate, settings: renderSettings };
   (router[view] || renderDashboard)();
+}
+
+function escapeRegExp(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+// Personalisasi sisi klien (untuk pratinjau cepat, meniru logika server).
+function personalizeClient(html, name) {
+  const safe = esc(name);
+  let out = String(html).split('{nama}').join(safe);
+  for (const phrase of ['Dear Tamu Undangan', 'Kepada Yth. Tamu Undangan', 'Kepada Yth Tamu Undangan', 'Tamu Undangan yang Terhormat', 'Tamu Undangan']) {
+    out = out.replace(new RegExp(escapeRegExp(phrase), 'gi'), safe);
+  }
+  return out;
+}
+
+async function ensureSettings() {
+  if (!state.settings) state.settings = await api('/api/settings');
+  return state.settings;
+}
+
+function buildInviteLink(settings, guest, baseOverride) {
+  const base = String(baseOverride || settings.base_url || '').trim().replace(/\/+$/, '');
+  const pattern = String(settings.link_pattern || '').trim() || '{base_url}/u/{kode}';
+  return pattern
+    .split('{base_url}').join(base)
+    .split('{kode}').join(guest.code || '')
+    .split('{nama}').join(encodeURIComponent(guest.name || ''));
+}
+
+async function copyInviteLink(guest) {
+  try {
+    const settings = await ensureSettings();
+    let base = String(settings.base_url || '').trim();
+    let fallback = false;
+    if (!base) { base = location.origin; fallback = true; }
+    const link = buildInviteLink(settings, guest, base);
+    try {
+      await navigator.clipboard.writeText(link);
+      toast(`Tautan undangan "${guest.name}" disalin.`, 'success');
+    } catch {
+      window.prompt('Salin tautan undangan ini:', link);
+    }
+    if (fallback) toast('Info: URL dasar belum diatur — dipakai URL aplikasi saat ini.');
+  } catch (e) { errToast(e); }
 }
 
 /* ============================ Dashboard ============================ */
@@ -355,6 +399,7 @@ function guestRow(g) {
       </div>
       <div class="actions">
         <button class="btn small gold" data-act="wa" title="Buka WhatsApp dengan pesan personal">💬 WA</button>
+        <button class="btn small ghost" data-act="link" title="Salin tautan undangan personal">🔗</button>
         ${g.status === 'pending'
           ? '<button class="btn small" data-act="sent" title="Catat sudah terkirim">✔ Tandai</button>'
           : '<button class="btn small ghost" data-act="undo" title="Batalkan status terkirim">↩ Batal</button>'}
@@ -418,6 +463,7 @@ async function renderGuests() {
     if (!guest) return;
     const act = btn.dataset.act;
     if (act === 'wa') openWhatsApp(guest);
+    else if (act === 'link') copyInviteLink(guest);
     else if (act === 'sent') markSent(guest);
     else if (act === 'undo') undoSent(guest);
     else if (act === 'edit') guestFormModal(guest);
@@ -586,6 +632,77 @@ function importModal() {
   });
 }
 
+/* ============================ Undangan ============================ */
+
+async function renderInvitation() {
+  const view = $('#view');
+  view.innerHTML = '<p>Memuat…</p>';
+  try {
+    const [inv, guests] = await Promise.all([api('/api/invitation'), api('/api/guests')]);
+    view.innerHTML = `
+      <h2 class="view-title">Halaman Undangan</h2>
+      <p class="view-sub">
+        Halaman yang dibuka tamu lewat tautan personal. Tulis <span class="badge gold">{nama}</span> di posisi nama tamu,
+        atau biarkan frasa <span class="badge gold">Dear Tamu Undangan</span> — keduanya diganti otomatis sesuai data tamu di dashboard.
+      </p>
+      <div class="two-col">
+        <div class="card">
+          <h3>Kode HTML undangan</h3>
+          <div id="inv-error"></div>
+          <textarea id="inv-html" style="min-height:340px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.78rem;line-height:1.5">${esc(inv.html)}</textarea>
+          <div class="hint" style="color:var(--muted);font-size:.8rem;margin:8px 0">
+            Terakhir disimpan ${inv.updated_at ? esc(fmtDate(inv.updated_at)) : '-'} oleh ${esc(inv.updated_by || '-')}.
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="inv-save">💾 Simpan Undangan</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Pratinjau (tampilan tamu)</h3>
+          <div class="field">
+            <label for="inv-guest">Preview sebagai tamu</label>
+            <select id="inv-guest">
+              ${guests.map((g, i) => `<option value="${i}" data-code="${esc(g.code)}">${esc(g.name)}${g.group_name ? ` (${esc(g.group_name)})` : ''}</option>`).join('')}
+            </select>
+          </div>
+          <iframe id="inv-frame" title="Pratinjau undangan" style="width:100%;height:430px;border:1px solid var(--line);border-radius:12px;background:#fff"></iframe>
+          <div class="hint" style="color:var(--muted);font-size:.78rem;margin-top:6px">
+            Pratinjau mengikuti ketikan Anda (belum tersimpan sampai klik Simpan).
+          </div>
+          <div class="btn-row" style="margin-top:10px">
+            <a class="btn ghost small" id="inv-open" href="#" target="_blank" rel="noopener" style="text-decoration:none">↗ Buka halaman tamu di tab baru</a>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const htmlEl = $('#inv-html');
+    const frame = $('#inv-frame');
+    const guestSel = $('#inv-guest');
+    const openLink = $('#inv-open');
+
+    function updatePreview() {
+      const opt = guestSel.selectedOptions[0];
+      const name = opt ? opt.textContent.replace(/\s*\([^)]*\)\s*$/, '') : 'Tamu';
+      frame.srcdoc = personalizeClient(htmlEl.value, name);
+      if (opt) openLink.href = `/u/${opt.dataset.code}`;
+    }
+
+    htmlEl.addEventListener('input', debounce(updatePreview, 400));
+    guestSel.addEventListener('change', updatePreview);
+    updatePreview();
+
+    $('#inv-save').addEventListener('click', async () => {
+      try {
+        await api('/api/invitation', { method: 'PUT', body: JSON.stringify({ html: htmlEl.value }) });
+        toast('Halaman undangan disimpan.', 'success');
+      } catch (e) {
+        $('#inv-error').innerHTML = `<div class="error-box">${esc(e.message)}</div>`;
+      }
+    });
+  } catch (e) { errToast(e); view.innerHTML = ''; }
+}
+
 /* ============================ Template ============================ */
 
 async function renderTemplate() {
@@ -701,20 +818,23 @@ async function renderSettings() {
         <h3>🔗 Tautan undangan personal</h3>
         ${configured
           ? ''
-          : '<div class="warn-box">⚠ URL undangan <b>belum diatur</b>. Isi bagian ini <b>setelah</b> website undangan dipublikasikan — sampai saat itu placeholder <code>{link}</code> akan menampilkan teks penanda. Tidak ada URL yang dikarang.</div>'}
+          : '<div class="warn-box">⚠ URL dasar <b>belum diatur</b>, jadi placeholder <code>{link}</code> pada pesan WA masih menampilkan teks penanda. Karena halaman undangan kini terpasang di aplikasi ini (menu <b>Undangan</b>), Anda bisa langsung memakai URL aplikasi ini dengan tombol di bawah, atau menunggu URL final bila aplikasi di-deploy ke domain sendiri.</div>'}
         <div id="set-error"></div>
         <form id="set-form">
           <div class="field">
-            <label for="s-base">URL dasar website undangan</label>
+            <label for="s-base">URL dasar aplikasi / website undangan</label>
             <input id="s-base" type="url" placeholder="https://undangan-haris-aul.example.com" value="${esc(settings.base_url)}">
-            <div class="hint">Kosongkan dulu bila situs belum tayang.</div>
+            <div class="hint">
+              <button type="button" class="btn ghost small" id="s-use-current" style="margin-top:6px">📍 Gunakan URL aplikasi ini (${esc(location.origin)})</button>
+            </div>
           </div>
           <div class="field">
             <label for="s-pattern">Pola tautan personal</label>
             <input id="s-pattern" type="text" value="${esc(settings.link_pattern)}">
             <div class="hint">
-              Token yang tersedia: <code>{base_url}</code> (wajib), <code>{kode}</code> kode unik tiap tamu, <code>{nama}</code> nama tamu (URL-encoded).<br>
-              Contoh hasil: <code>${esc(settings.base_url || 'https://situs-undangan.id')}/?u=abc123</code>
+              Token: <code>{base_url}</code> (wajib), <code>{kode}</code> kode unik tiap tamu, <code>{nama}</code> nama tamu (URL-encoded).<br>
+              Rekomendasi (halaman undangan di aplikasi ini): <code>{base_url}/u/{kode}</code><br>
+              Contoh hasil: <code>${esc(settings.base_url || 'https://situs-undangan.id')}/u/abc123</code>
             </div>
           </div>
           <button class="btn">💾 Simpan Pengaturan</button>
@@ -747,6 +867,11 @@ async function renderSettings() {
         </p>
       </div>
     `;
+
+    $('#s-use-current').addEventListener('click', () => {
+      $('#s-base').value = location.origin;
+      toast('URL aplikasi disalin ke kolom — klik Simpan untuk mengaktifkan.');
+    });
 
     $('#set-form').addEventListener('submit', async (e) => {
       e.preventDefault();
