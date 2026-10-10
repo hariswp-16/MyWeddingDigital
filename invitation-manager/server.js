@@ -37,6 +37,8 @@ function currentSession(req) {
   let token = null;
   const auth = req.headers.authorization;
   if (auth && auth.startsWith('Bearer ')) token = auth.slice(7).trim();
+  if (!token) token = req.headers['x-auth-token'] || null;
+  if (!token && typeof req.query.token === 'string' && req.query.token) token = req.query.token;
   if (!token) token = parseCookies(req)[COOKIE_NAME];
   if (!token) return null;
   const row = api.get(`
@@ -371,8 +373,12 @@ app.put('/api/settings', requireAuth, (req, res) => {
 });
 
 // ---------- Frontend statis ----------
-
-app.use(express.static(path.join(__dirname, 'public')));
+// no-store agar perubahan frontend selalu sampai ke pengguna (mencegah JS lama ter-cache).
+app.use(express.static(path.join(__dirname, 'public'), {
+  etag: false,
+  lastModified: false,
+  setHeaders: (res) => res.setHeader('Cache-Control', 'no-store'),
+}));
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api/')) return next();
   res.sendFile(path.join(__dirname, 'public', 'index.html'));

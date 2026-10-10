@@ -53,7 +53,10 @@ function saveToken(token) {
 async function api(path, opts = {}) {
   const headers = {};
   if (opts.body && typeof opts.body === 'string') headers['Content-Type'] = 'application/json';
-  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+    headers['X-Auth-Token'] = authToken;
+  }
   const res = await fetch(path, { credentials: 'same-origin', ...opts, headers });
   if (res.status === 401) {
     let msg = 'Sesi berakhir, silakan login ulang.';
@@ -73,7 +76,9 @@ async function api(path, opts = {}) {
 
 // Unduh file lewat fetch (membawa token bila cookie diblokir), bukan <a href>.
 async function downloadFile(path, filename) {
-  const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+  const headers = authToken
+    ? { Authorization: `Bearer ${authToken}`, 'X-Auth-Token': authToken }
+    : {};
   const res = await fetch(path, { credentials: 'same-origin', headers });
   if (!res.ok) throw new Error('Gagal mengunduh file.');
   const blob = await res.blob();
@@ -156,10 +161,16 @@ function renderLogin() {
         <div class="btn-row" style="margin-top:12px;justify-content:center">
           <button class="btn ghost small" data-fill="haris">Isi akun Haris</button>
           <button class="btn ghost small" data-fill="aul">Isi akun Aul</button>
+          <button class="btn ghost small" id="reset-app" title="Hapus sesi tersimpan & muat ulang versi terbaru">⟳ Muat ulang app</button>
         </div>
       </div>
     </div>
   `;
+  $('#reset-app').addEventListener('click', () => {
+    try { localStorage.clear(); } catch { /* ignore */ }
+    saveToken(null);
+    location.reload();
+  });
   $$('[data-fill]').forEach((b) => b.addEventListener('click', () => {
     $('#login-user').value = b.dataset.fill;
     $('#login-pass').value = b.dataset.fill === 'haris' ? 'haris123' : 'aul123';
@@ -177,11 +188,15 @@ function renderLogin() {
         body: JSON.stringify({ username: $('#login-user').value, password: $('#login-pass').value }),
       });
       saveToken(me.token);
-      state.me = me;
+      // Verifikasi sesi langsung, supaya kegagalan tampak jelas di halaman login.
+      state.me = await api('/api/me');
       await enterApp();
     } catch (err) {
-      errBox.innerHTML = `<div class="login-error">${esc(err.message)}</div>`;
-      btn.disabled = false;
+      // Tulis ulang ke elemen terbaru (form mungkin baru saja di-render ulang).
+      const box = $('#login-error');
+      if (box) box.innerHTML = `<div class="login-error">${esc(err.message)}</div>`;
+      const b = $('#login-btn');
+      if (b) b.disabled = false;
     }
   });
 }
