@@ -38,17 +38,53 @@ const state = {
   previewGuestId: null,
 };
 
+// Token sesi cadangan: dipakai bila cookie diblokir (mis. di iframe preview).
+let authToken = null;
+try { authToken = localStorage.getItem('ham_token'); } catch { /* storage diblokir */ }
+
+function saveToken(token) {
+  authToken = token || null;
+  try {
+    if (authToken) localStorage.setItem('ham_token', authToken);
+    else localStorage.removeItem('ham_token');
+  } catch { /* storage diblokir — token tetap ada di memori */ }
+}
+
 async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    credentials: 'same-origin',
-    headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {},
-    ...opts,
-  });
-  if (res.status === 401) { state.me = null; renderLogin(); throw new Error('Sesi berakhir, silakan login ulang.'); }
+  const headers = {};
+  if (opts.body && typeof opts.body === 'string') headers['Content-Type'] = 'application/json';
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  const res = await fetch(path, { credentials: 'same-origin', ...opts, headers });
+  if (res.status === 401) {
+    let msg = 'Sesi berakhir, silakan login ulang.';
+    try { const d = await res.json(); if (d.error) msg = d.error; } catch { /* ignore */ }
+    if (path !== '/api/login') {
+      saveToken(null);
+      state.me = null;
+      renderLogin();
+    }
+    throw new Error(msg);
+  }
   let data = {};
   try { data = await res.json(); } catch { /* ignore */ }
   if (!res.ok) throw new Error(data.error || 'Terjadi kesalahan.');
   return data;
+}
+
+// Unduh file lewat fetch (membawa token bila cookie diblokir), bukan <a href>.
+async function downloadFile(path, filename) {
+  const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+  const res = await fetch(path, { credentials: 'same-origin', headers });
+  if (!res.ok) throw new Error('Gagal mengunduh file.');
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
 function toast(msg, type = '') {
@@ -117,22 +153,34 @@ function renderLogin() {
           Demo awal: <code>haris / haris123</code> atau <code>aul / aul123</code>
           (ganti lewat variabel lingkungan <code>HARIS_PASSWORD</code> / <code>AUL_PASSWORD</code>).
         </div>
+        <div class="btn-row" style="margin-top:12px;justify-content:center">
+          <button class="btn ghost small" data-fill="haris">Isi akun Haris</button>
+          <button class="btn ghost small" data-fill="aul">Isi akun Aul</button>
+        </div>
       </div>
     </div>
   `;
+  $$('[data-fill]').forEach((b) => b.addEventListener('click', () => {
+    $('#login-user').value = b.dataset.fill;
+    $('#login-pass').value = b.dataset.fill === 'haris' ? 'haris123' : 'aul123';
+    $('#login-pass').focus();
+  }));
   $('#login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = $('#login-btn');
+    const errBox = $('#login-error');
     btn.disabled = true;
+    errBox.innerHTML = '';
     try {
       const me = await api('/api/login', {
         method: 'POST',
         body: JSON.stringify({ username: $('#login-user').value, password: $('#login-pass').value }),
       });
+      saveToken(me.token);
       state.me = me;
       await enterApp();
     } catch (err) {
-      $('#login-error').innerHTML = `<div class="login-error">${esc(err.message)}</div>`;
+      errBox.innerHTML = `<div class="login-error">${esc(err.message)}</div>`;
       btn.disabled = false;
     }
   });
@@ -167,6 +215,7 @@ async function enterApp() {
   `;
   $('#logout-btn').addEventListener('click', async () => {
     try { await api('/api/logout', { method: 'POST' }); } catch { /* ignore */ }
+    saveToken(null);
     state.me = null;
     renderLogin();
   });
@@ -329,7 +378,7 @@ async function renderGuests() {
       </select>
       <button class="btn" id="g-add">＋ Tambah</button>
       <button class="btn ghost" id="g-import">⬆ Impor CSV</button>
-      <a class="btn ghost" href="/api/export.csv" style="text-decoration:none">⬇ Ekspor</a>
+      <button class="btn ghost" id="g-export">⬇ Ekspor</button>
     </div>
     <div class="guest-list" id="guest-list"></div>
     <datalist id="group-list">${groupOpts}</datalist>
@@ -342,6 +391,9 @@ async function renderGuests() {
   $('#g-sender').addEventListener('change', (e) => { state.filters.sender = e.target.value; refreshGuestList(); });
   $('#g-add').addEventListener('click', () => guestFormModal(null));
   $('#g-import').addEventListener('click', importModal);
+  $('#g-export').addEventListener('click', async () => {
+    try { await downloadFile('/api/export.csv', 'tamu-undangan.csv'); } catch (e) { errToast(e); }
+  });
 
   $('#guest-list').addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-act]');
@@ -479,7 +531,7 @@ function importModal() {
     <p style="color:var(--muted);font-size:.88rem;margin-top:0">
       Format kolom: <code>nama, nomor whatsapp, kelompok</code> — dengan atau tanpa baris judul.
       Nomor yang sudah terdaftar akan dilewati (tidak akan dibuat duplikat).
-      <a href="/api/template.csv">Unduh contoh CSV</a>.
+      <button class="chip" id="imp-sample" type="button">⬇ Unduh contoh CSV</button>
     </p>
     <div class="field">
       <label for="imp-file">Pilih file CSV</label>
@@ -496,6 +548,9 @@ function importModal() {
     </div>
   `);
   m.querySelector('#imp-cancel').addEventListener('click', closeModal);
+  m.querySelector('#imp-sample').addEventListener('click', async () => {
+    try { await downloadFile('/api/template.csv', 'contoh-impor-tamu.csv'); } catch (e) { errToast(e); }
+  });
   m.querySelector('#imp-go').addEventListener('click', async () => {
     const fileInput = m.querySelector('#imp-file');
     let csv = m.querySelector('#imp-text').value;

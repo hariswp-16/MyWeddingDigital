@@ -34,7 +34,10 @@ function parseCookies(req) {
 }
 
 function currentSession(req) {
-  const token = parseCookies(req)[COOKIE_NAME];
+  let token = null;
+  const auth = req.headers.authorization;
+  if (auth && auth.startsWith('Bearer ')) token = auth.slice(7).trim();
+  if (!token) token = parseCookies(req)[COOKIE_NAME];
   if (!token) return null;
   const row = api.get(`
     SELECT s.token, s.expires_at, u.id AS user_id, u.username, u.display_name
@@ -112,7 +115,9 @@ app.post('/api/login', (req, res) => {
   api.run('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)', [token, user.id, expires]);
   logActivity(user.username, 'login', `${user.display_name} masuk ke dashboard`);
   sendCookie(res, token);
-  res.json({ username: user.username, displayName: user.display_name });
+  // Token juga dikirim di body sebagai cadangan bila cookie diblokir
+  // (misalnya saat dashboard dibuka di dalam iframe preview).
+  res.json({ username: user.username, displayName: user.display_name, token });
 });
 
 app.post('/api/logout', (req, res) => {
