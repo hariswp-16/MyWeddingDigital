@@ -123,12 +123,6 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL DEFAULT ''
 );
-CREATE TABLE IF NOT EXISTS invitation (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
-  html TEXT NOT NULL,
-  updated_at TEXT,
-  updated_by TEXT
-);
 CREATE TABLE IF NOT EXISTS activity (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT NOT NULL,
@@ -159,71 +153,6 @@ Wassalamu'alaikum Warahmatullahi Wabarakatuh.
 
 Kami yang berbahagia,
 Haris & Aul`;
-
-// Template CONTOH halaman undangan — diganti dengan template asli pengguna
-// lewat dashboard (menu "Undangan"). Token {nama} dan frasa "Dear Tamu Undangan"
-// diganti otomatis dengan nama tamu saat halaman dibuka.
-const DEFAULT_INVITATION = `<!doctype html>
-<html lang="id">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Undangan Pernikahan Haris &amp; Aul</title>
-<style>
-  :root { --gold:#b99a5b; --ink:#3a332b; --soft:#f7f3ea; }
-  * { box-sizing:border-box; margin:0; padding:0; }
-  body { font-family:Georgia,'Times New Roman',serif; background:var(--soft); color:var(--ink); text-align:center; }
-  .hero { padding:72px 20px 48px; background:linear-gradient(180deg,#efe7d6,var(--soft)); }
-  .hero .small { letter-spacing:.35em; text-transform:uppercase; font-size:.75rem; color:var(--gold); }
-  h1 { font-size:2.5rem; margin:14px 0 6px; font-weight:400; }
-  .amp { color:var(--gold); font-style:italic; }
-  .date { margin-top:10px; color:#7c6f58; font-size:.95rem; }
-  .card { max-width:560px; margin:26px auto; background:#fff; border:1px solid #e8dfc9; border-radius:16px; padding:28px 22px; box-shadow:0 6px 24px rgba(58,51,43,.08); }
-  .greeting { color:var(--gold); font-style:italic; margin-bottom:8px; }
-  .guest-name { font-size:1.45rem; margin:2px 0 14px; }
-  .card p { line-height:1.8; font-size:.98rem; }
-  h2 { font-size:1.1rem; letter-spacing:.12em; text-transform:uppercase; color:var(--gold); margin-bottom:8px; font-weight:400; }
-  footer { padding:30px 20px 64px; color:#7c6f58; font-size:.92rem; }
-  footer .sign { margin-top:12px; }
-  .note { font-size:.78rem; color:#9b8f77; margin-top:14px; }
-</style>
-</head>
-<body>
-  <!-- ============================================================
-       TEMPLATE CONTOH. Ganti seluruh isi ini dengan template
-       undangan asli Anda melalui dashboard (menu "Undangan").
-       Nama tamu: tulis token {nama}, ATAU biarkan frasa
-       "Dear Tamu Undangan" — keduanya diganti otomatis.
-       ============================================================ -->
-  <section class="hero">
-    <div class="small">The Wedding Of</div>
-    <h1>Haris <span class="amp">&amp;</span> Aul</h1>
-    <div class="date">[Tanggal acara — lengkapi lewat editor]</div>
-  </section>
-
-  <section class="card">
-    <p class="greeting">Kepada Yth. Bapak/Ibu/Saudara/i,</p>
-    <div class="guest-name">Dear Tamu Undangan,</div>
-    <p>Dengan memohon rahmat dan ridha Allah SWT, tanpa mengurangi rasa hormat kami mengundang Anda untuk hadir dan memberikan doa restu pada acara pernikahan kami.</p>
-  </section>
-
-  <section class="card">
-    <h2>Akad Nikah</h2>
-    <p>[Waktu &amp; tempat akad — lengkapi lewat editor]</p>
-  </section>
-
-  <section class="card">
-    <h2>Resepsi</h2>
-    <p>[Waktu &amp; tempat resepsi — lengkapi lewat editor]</p>
-  </section>
-
-  <footer>
-    <p>Kehadiran dan doa restu Anda merupakan kebahagiaan terbesar bagi kami.</p>
-    <p class="sign">Kami yang berbahagia,<br><strong>Haris &amp; Aul</strong></p>
-    <p class="note">Halaman ini template contoh dari dashboard — ganti dengan template undangan asli Anda.</p>
-  </footer>
-</body>
-</html>`;
 
 const SAMPLE_GUESTS = [
   { name: 'Budi Santoso', phone: '6281234567001', group: 'Keluarga Haris' },
@@ -286,12 +215,6 @@ function ensureSeed() {
   const patternRow = api.get("SELECT value FROM settings WHERE key = 'link_pattern'");
   if (baseRow && String(baseRow.value).trim() === '' && patternRow && patternRow.value === '{base_url}/?u={kode}') {
     api.run("UPDATE settings SET value = '{base_url}/u/{kode}' WHERE key = 'link_pattern'");
-  }
-
-  if (!api.get('SELECT 1 AS x FROM invitation WHERE id = 1')) {
-    api.run('INSERT INTO invitation (id, html, updated_at, updated_by) VALUES (1, ?, datetime(\'now\'), \'sistem\')',
-      [DEFAULT_INVITATION]);
-    console.log('[seed] Halaman undangan contoh dibuat.');
   }
 
   const guestCount = api.get('SELECT COUNT(*) AS c FROM guests').c;

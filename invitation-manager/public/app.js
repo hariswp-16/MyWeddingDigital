@@ -256,10 +256,15 @@ function escapeRegExp(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 function personalizeClient(html, name) {
   const safe = esc(name);
   let out = String(html).split('{nama}').join(safe);
-  for (const phrase of ['Dear Tamu Undangan', 'Kepada Yth. Tamu Undangan', 'Kepada Yth Tamu Undangan', 'Tamu Undangan yang Terhormat', 'Tamu Undangan']) {
+  for (const phrase of ['Nama Tamu', 'Dear Tamu Undangan', 'Kepada Yth. Tamu Undangan', 'Kepada Yth Tamu Undangan', 'Tamu Undangan yang Terhormat', 'Tamu Undangan']) {
     out = out.replace(new RegExp(escapeRegExp(phrase), 'gi'), safe);
   }
   return out;
+}
+
+function fmtSize(bytes) {
+  if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`;
+  return `${Math.ceil(bytes / 1024)} KB`;
 }
 
 async function ensureSettings() {
@@ -639,15 +644,39 @@ async function renderInvitation() {
   view.innerHTML = '<p>Memuat…</p>';
   try {
     const [inv, guests] = await Promise.all([api('/api/invitation'), api('/api/guests')]);
+    const editable = Boolean(inv.inline && inv.html !== null);
+    const firstCode = guests[0]?.code || '';
+
+    const previewCard = `
+      <div class="card">
+        <h3>Pratinjau (tampilan tamu)</h3>
+        <div class="field">
+          <label for="inv-guest">Preview sebagai tamu</label>
+          <select id="inv-guest">
+            ${guests.map((g) => `<option value="${esc(g.code)}" data-name="${esc(g.name)}">${esc(g.name)}${g.group_name ? ` (${esc(g.group_name)})` : ''}</option>`).join('')}
+          </select>
+        </div>
+        <iframe id="inv-frame" title="Pratinjau undangan" style="width:100%;height:460px;border:1px solid var(--line);border-radius:12px;background:#fff"></iframe>
+        <div class="hint" style="color:var(--muted);font-size:.78rem;margin-top:6px">
+          Pratinjau memanggil rute publik <code>/u/{kode}</code> persis seperti yang dibuka tamu.
+        </div>
+        <div class="btn-row" style="margin-top:10px">
+          <a class="btn ghost small" id="inv-open" href="/u/${esc(firstCode)}" target="_blank" rel="noopener" style="text-decoration:none">↗ Buka di tab baru</a>
+        </div>
+      </div>
+    `;
+
     view.innerHTML = `
       <h2 class="view-title">Halaman Undangan</h2>
       <p class="view-sub">
-        Halaman yang dibuka tamu lewat tautan personal. Tulis <span class="badge gold">{nama}</span> di posisi nama tamu,
-        atau biarkan frasa <span class="badge gold">Dear Tamu Undangan</span> — keduanya diganti otomatis sesuai data tamu di dashboard.
+        Halaman yang dibuka tamu lewat tautan personal. Sapaan seperti
+        <span class="badge gold">Nama Tamu</span> / <span class="badge gold">Dear Tamu Undangan</span> / token
+        <span class="badge gold">{nama}</span> diganti otomatis dengan nama tamu dari daftar.
       </p>
       <div class="two-col">
+        ${editable ? `
         <div class="card">
-          <h3>Kode HTML undangan</h3>
+          <h3>Kode HTML undangan <span class="badge gold">${esc(fmtSize(inv.size))}</span></h3>
           <div id="inv-error"></div>
           <textarea id="inv-html" style="min-height:340px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.78rem;line-height:1.5">${esc(inv.html)}</textarea>
           <div class="hint" style="color:var(--muted);font-size:.8rem;margin:8px 0">
@@ -656,50 +685,63 @@ async function renderInvitation() {
           <div class="btn-row">
             <button class="btn" id="inv-save">💾 Simpan Undangan</button>
           </div>
-        </div>
+        </div>` : `
         <div class="card">
-          <h3>Pratinjau (tampilan tamu)</h3>
-          <div class="field">
-            <label for="inv-guest">Preview sebagai tamu</label>
-            <select id="inv-guest">
-              ${guests.map((g, i) => `<option value="${i}" data-code="${esc(g.code)}">${esc(g.name)}${g.group_name ? ` (${esc(g.group_name)})` : ''}</option>`).join('')}
-            </select>
+          <h3>Template undangan <span class="badge gold">${esc(fmtSize(inv.size))}</span></h3>
+          <p style="color:var(--muted);font-size:.9rem;line-height:1.7;margin:0 0 12px">
+            Template lengkap (foto, font, musik ter-embed) tersimpan sebagai file
+            <code>data/invitation.html</code> — terlalu besar untuk diedit di kolom teks,
+            tetapi personalisasi nama tamu tetap berjalan otomatis saat tamu membuka tautannya.
+          </p>
+          <div class="hint" style="color:var(--muted);font-size:.8rem;margin:0 0 12px">
+            Terakhir diperbarui ${inv.updated_at ? esc(fmtDate(inv.updated_at)) : '-'} oleh ${esc(inv.updated_by || '-')}.
           </div>
-          <iframe id="inv-frame" title="Pratinjau undangan" style="width:100%;height:430px;border:1px solid var(--line);border-radius:12px;background:#fff"></iframe>
-          <div class="hint" style="color:var(--muted);font-size:.78rem;margin-top:6px">
-            Pratinjau mengikuti ketikan Anda (belum tersimpan sampai klik Simpan).
+          <div class="btn-row">
+            <button class="btn ghost" id="inv-download">⬇ Unduh HTML</button>
           </div>
-          <div class="btn-row" style="margin-top:10px">
-            <a class="btn ghost small" id="inv-open" href="#" target="_blank" rel="noopener" style="text-decoration:none">↗ Buka halaman tamu di tab baru</a>
-          </div>
-        </div>
+        </div>`}
+        ${previewCard}
       </div>
     `;
 
-    const htmlEl = $('#inv-html');
     const frame = $('#inv-frame');
     const guestSel = $('#inv-guest');
     const openLink = $('#inv-open');
 
     function updatePreview() {
+      const code = guestSel.value;
+      if (!code) return;
       const opt = guestSel.selectedOptions[0];
-      const name = opt ? opt.textContent.replace(/\s*\([^)]*\)\s*$/, '') : 'Tamu';
-      frame.srcdoc = personalizeClient(htmlEl.value, name);
-      if (opt) openLink.href = `/u/${opt.dataset.code}`;
+      const name = opt ? opt.dataset.name : 'Tamu';
+      if (editable) {
+        frame.removeAttribute('src');
+        frame.srcdoc = personalizeClient($('#inv-html').value, name);
+      } else {
+        frame.removeAttribute('srcdoc');
+        frame.src = `/u/${encodeURIComponent(code)}`;
+      }
+      if (openLink) openLink.href = `/u/${encodeURIComponent(code)}`;
     }
-
-    htmlEl.addEventListener('input', debounce(updatePreview, 400));
     guestSel.addEventListener('change', updatePreview);
+    if (editable) $('#inv-html').addEventListener('input', debounce(updatePreview, 400));
     updatePreview();
 
-    $('#inv-save').addEventListener('click', async () => {
-      try {
-        await api('/api/invitation', { method: 'PUT', body: JSON.stringify({ html: htmlEl.value }) });
-        toast('Halaman undangan disimpan.', 'success');
-      } catch (e) {
-        $('#inv-error').innerHTML = `<div class="error-box">${esc(e.message)}</div>`;
-      }
-    });
+    if (editable) {
+      $('#inv-save').addEventListener('click', async () => {
+        try {
+          await api('/api/invitation', { method: 'PUT', body: JSON.stringify({ html: $('#inv-html').value }) });
+          toast('Halaman undangan disimpan.', 'success');
+          updatePreview();
+        } catch (e) {
+          $('#inv-error').innerHTML = `<div class="error-box">${esc(e.message)}</div>`;
+        }
+      });
+    } else {
+      $('#inv-download').addEventListener('click', async () => {
+        try { await downloadFile('/api/invitation/download', 'undangan-haris-aul.html'); }
+        catch (e) { errToast(e); }
+      });
+    }
   } catch (e) { errToast(e); view.innerHTML = ''; }
 }
 

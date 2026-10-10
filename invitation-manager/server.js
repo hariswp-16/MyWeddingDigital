@@ -3,6 +3,7 @@
 const path = require('path');
 const express = require('express');
 const { initDb, api, genCode, logActivity } = require('./lib/db');
+const invitation = require('./lib/invitation');
 const { hashPassword, verifyPassword, newToken } = require('./lib/auth');
 const { csvToGuests, normalizePhone } = require('./lib/csv');
 const { PLACEHOLDERS, renderMessage, waLink } = require('./lib/message');
@@ -16,7 +17,7 @@ const COOKIE_NAME = 'ham_sid';
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', true);
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '25mb' }));
 app.use(express.text({ limit: '2mb', type: ['text/csv', 'text/plain'] }));
 
 // ---------- Util ----------
@@ -86,10 +87,6 @@ function getTemplate() {
   return api.get('SELECT body, updated_at, updated_by FROM template WHERE id = 1');
 }
 
-function getInvitation() {
-  return api.get('SELECT html, updated_at, updated_by FROM invitation WHERE id = 1');
-}
-
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -97,7 +94,9 @@ function escapeHtml(s) {
 }
 
 // Frasa sapaan umum yang otomatis diganti nama tamu (selain token {nama}).
+// "Nama Tamu" sesuai format template asli Haris & Aul.
 const GREETING_PHRASES = [
+  'Nama Tamu',
   'Dear Tamu Undangan',
   'Kepada Yth. Tamu Undangan',
   'Kepada Yth Tamu Undangan',
@@ -381,17 +380,28 @@ app.put('/api/template', requireAuth, (req, res) => {
 // ---------- Halaman undangan (milik tamu, dikelola dari dashboard) ----------
 
 app.get('/api/invitation', requireAuth, (req, res) => {
-  res.json(getInvitation());
+  const meta = invitation.getMeta();
+  const out = { ...meta, html: null };
+  if (meta.inline) out.html = invitation.readHtml();
+  res.json(out);
 });
 
 app.put('/api/invitation', requireAuth, (req, res) => {
   const html = req.body && typeof req.body.html === 'string' ? req.body.html : '';
   if (!html.trim()) return res.status(400).json({ error: 'Kode HTML undangan tidak boleh kosong.' });
-  if (html.length > 200000) return res.status(400).json({ error: 'HTML terlalu besar (maks 200 KB).' });
-  api.run('UPDATE invitation SET html = ?, updated_at = datetime(\'now\'), updated_by = ? WHERE id = 1',
-    [html, req.user.displayName]);
-  logActivity(req.user.username, 'invitation_edit', 'Memperbarui halaman undangan');
-  res.json(getInvitation());
+  if (html.length > invitation.MAX_HTML_SIZE) {
+    return res.status(400).json({ error: 'HTML terlalu besar (maks 20 MB).' });
+  }
+  invitation.saveHtml(html, req.user.displayName);
+  logActivity(req.user.username, 'invitation_edit', `Memperbarui halaman undangan (${html.length} karakter)`);
+  const meta = invitation.getMeta();
+  res.json({ ...meta, html: meta.inline ? html : null });
+});
+
+app.get('/api/invitation/download', requireAuth, (req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="undangan-haris-aul.html"');
+  res.send(invitation.readHtml());
 });
 
 // Tautan personal tamu: /u/{kode} atau /u?u={kode} (dipakai pola lama).
@@ -401,8 +411,14 @@ app.get('/u/:code', (req, res) => {
     return res.status(404).type('html')
       .send(inviteErrorPage(404, 'Tautan tidak dikenali', 'Periksa kembali tautan undangan Anda, atau hubungi Haris & Aul.'));
   }
-  const inv = getInvitation();
-  if (!inv || !String(inv.html).trim()) {
+  let html;
+  try {
+    html = invitation.readHtml();
+  } catch {
+    return res.status(503).type('html')
+      .send(inviteErrorPage(503, 'Undangan belum siap', 'Halaman undangan sedang disiapkan. Silakan buka kembali nanti.'));
+  }
+  if (!html.trim()) {
     return res.status(503).type('html')
       .send(inviteErrorPage(503, 'Undangan belum siap', 'Halaman undangan sedang disiapkan. Silakan buka kembali nanti.'));
   }
@@ -411,7 +427,7 @@ app.get('/u/:code', (req, res) => {
     return res.status(404).type('html')
       .send(inviteErrorPage(404, 'Tautan tidak dikenali', 'Kode undangan ini tidak terdaftar. Hubungi Haris & Aul untuk tautan yang benar.'));
   }
-  res.type('html').send(personalizeInvitation(inv.html, guest.name));
+  res.type('html').send(personalizeInvitation(html, guest.name));
 });
 
 app.get('/u', (req, res) => {
@@ -492,6 +508,7 @@ app.use((err, req, res, next) => {
 });
 
 initDb().then(() => {
+  invitation.initInvitation();
   app.listen(PORT, HOST, () => {
     console.log(`Haris & Aul - WhatsApp Invitation Manager berjalan di http://${HOST}:${PORT}`);
   });

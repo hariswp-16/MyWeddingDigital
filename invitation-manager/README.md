@@ -4,16 +4,16 @@ Dashboard **privat** untuk mengelola daftar tamu pernikahan dan menyiapkan pengi
 undangan personal melalui WhatsApp. Aplikasi ini **mandiri** — tidak mengakses, mengubah,
 atau bergantung pada proyek website undangan digital.
 
-> ✅ **Integrasi undangan (tahap 1):** halaman undangan kini **di-hosting di aplikasi
-> ini** (route publik `/u/{kode}`) dan dikelola dari menu **Undangan**. Sapaan
-> "Dear Tamu Undangan" / token `{nama}` pada halaman otomatis berganti dengan nama
-> tamu dari dashboard. Saat ini terpasang **template contoh** — template asli dari
-> Google Drive belum dapat diambil dari lingkungan ini; tempelkan HTML-nya lewat
-> menu Undangan (atau kirim file-nya) untuk dipakai.
+> ✅ **Template undangan asli sudah terintegrasi.** Template dari Google Drive
+> (`templates/haris-aul/index.html`, ±10 MB, foto/font ter-embed base64) dipasang
+> otomatis ke `data/invitation.html` dan disajikan di route publik `/u/{kode}`.
+> Sapaan **"Nama Tamu"** pada cover (`Dear,<b>Nama Tamu</b>`) serta kolom nama RSVP
+> otomatis berganti dengan **nama tamu dari dashboard** — tanpa perlu mengubah
+> template. Detail acara (08 Nov 2026, Mataram) ikut terbawa dari template asli.
 >
-> ⚠️ URL dasar untuk pesan WA tetap dikonfigurasi manual di menu **Pengaturan**
-> (bisa langsung memakai URL aplikasi ini via tombol "Gunakan URL aplikasi ini").
-> Tidak ada URL yang dikarang.
+> ⚠️ Untuk mengaktifkan tautan `{link}` pada pesan WA: buka menu **Pengaturan**
+> lalu klik **"Gunakan URL aplikasi ini"** (atau isi URL final Anda). Tidak ada
+> URL yang dikarang.
 
 ## Fitur
 
@@ -27,9 +27,10 @@ atau bergantung pada proyek website undangan digital.
   tetap manual oleh manusia**, tanpa API tidak resmi dan tanpa pengiriman otomatis.
 - ✔ Pencatatan manual status terkirim + petugas (Haris/Aul) untuk mencegah undangan
   terkirim dua kali (peringatan muncul bila tamu yang sudah terkirim dibuka lagi).
-- 🖼 Halaman undangan terintegrasi: di-hosting di `/u/{kode}`, dibuka tamu tanpa
-  login, nama tamu menggantikan "Dear Tamu Undangan" / `{nama}` secara otomatis,
-  dan HTML-nya bisa diedit dari dashboard lengkap dengan pratinjau per tamu.
+- 🖼 Halaman undangan terintegrasi: template asli Haris & Aul di-hosting di
+  `/u/{kode}` dan dibuka tamu tanpa login; "Nama Tamu" / "Dear Tamu Undangan" /
+  `{nama}` otomatis berganti nama tamu (termasuk prefill form RSVP), lengkap
+  dengan pratinjau per tamu di dashboard.
 - 🔗 Tombol salin tautan undangan personal untuk tiap tamu.
 - ⚙️ Pengaturan URL dasar + pola tautan personal (`{base_url}`, `{kode}`, `{nama}`),
   termasuk tombol "Gunakan URL aplikasi ini".
@@ -75,12 +76,19 @@ atau bergantung pada proyek website undangan digital.
 | `{kode}` | pola tautan | kode unik 6 karakter milik tiap tamu |
 | `{nama}` | pola tautan | nama tamu (URL-encoded, untuk query string) |
 
-Pada **halaman undangan** (menu Undangan, dibuka tamu di `/u/{kode}`):
+Pada **halaman undangan** (route publik `/u/{kode}`, dibuka tamu tanpa login):
 
 | Token / frasa | Diganti dengan |
 |---|---|
 | `{nama}` | nama tamu (HTML-escaped) |
+| `Nama Tamu` | nama tamu — dipakai template asli Haris & Aul (cover & RSVP) |
 | `Dear Tamu Undangan`, `Kepada Yth. Tamu Undangan`, `Tamu Undangan` | nama tamu — frasa sapaan umum diganti otomatis tanpa perlu token |
+
+**Penyimpanan template:** template tersimpan sebagai file `data/invitation.html`
+(bukan kolom database) karena template asli berukuran besar. Saat pertama dijalankan,
+aplikasi menyalin template bawaan dari `templates/haris-aul/index.html`. Template
+kecil (< 512 KB) bisa diedit langsung dari dashboard; template besar dikelola lewat
+pratinjau + unduh.
 
 ## Menjalankan
 
