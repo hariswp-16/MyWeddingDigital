@@ -478,11 +478,18 @@ app.put('/api/settings', requireAuth, (req, res) => {
   res.json(getSettings());
 });
 
-// Mendukung pola tautan "{base_url}/?u={kode}" dengan meneruskan ke /u/{kode}.
-// Didefinisikan SEBELUM static agar tidak kalah oleh index.html.
+// Mendukung pola tautan "{base_url}/?u={kode}" (via kode) dan "{base_url}/?to={nama}"
+// (via nama) pada salinan aplikasi. Didefinisikan SEBELUM static agar tak kalah oleh index.html.
 app.get('/', (req, res) => {
   const code = String(req.query.u || '').trim();
   if (code) return res.redirect(`/u/${encodeURIComponent(code)}`);
+  const toName = String(req.query.to || req.query.nama || '').trim();
+  if (toName) {
+    try {
+      const html = invitation.readHtml();
+      if (html && html.trim()) return res.type('html').send(personalizeInvitation(html, toName));
+    } catch { /* jatuh ke dashboard bila template tak tersedia */ }
+  }
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 

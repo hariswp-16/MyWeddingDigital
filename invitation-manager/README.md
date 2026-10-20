@@ -4,16 +4,16 @@ Dashboard **privat** untuk mengelola daftar tamu pernikahan dan menyiapkan pengi
 undangan personal melalui WhatsApp. Aplikasi ini **mandiri** — tidak mengakses, mengubah,
 atau bergantung pada proyek website undangan digital.
 
-> ✅ **Template undangan asli sudah terintegrasi.** Template dari Google Drive
-> (`templates/haris-aul/index.html`, ±10 MB, foto/font ter-embed base64) dipasang
-> otomatis ke `data/invitation.html` dan disajikan di route publik `/u/{kode}`.
-> Sapaan **"Nama Tamu"** pada cover (`Dear,<b>Nama Tamu</b>`) serta kolom nama RSVP
-> otomatis berganti dengan **nama tamu dari dashboard** — tanpa perlu mengubah
-> template. Detail acara (08 Nov 2026, Mataram) ikut terbawa dari template asli.
+> ✅ **Situs undangan live sudah terhubung:** https://haris-aul-nikah.vercel.app
+> Tautan personal tamu diarahkan ke situs ini dengan pola `{base_url}/?to={nama}`,
+> dan situs Vercel tersebut **sudah mempersonalisasi sendiri** sapaan "Dear, Nama
+> Tamu" berdasarkan parameter `?to=` (saya verifikasi: `?to=Budi Santoso` →
+> "Dear, Budi Santoso"). Setiap pesan WA yang dibuat dashboard otomatis memuat
+> nama tamu + tautan Vercel personal miliknya, siap kirim manual.
 >
-> ⚠️ Untuk mengaktifkan tautan `{link}` pada pesan WA: buka menu **Pengaturan**
-> lalu klik **"Gunakan URL aplikasi ini"** (atau isi URL final Anda). Tidak ada
-> URL yang dikarang.
+> Aplikasi ini juga menyimpan salinan template (`data/invitation.html`) sebagai
+> cadangan dan mendukung personalisasi `?to=nama` / `?u=kode` sendiri bila suatu
+> saat URL dasar diarahkan ke aplikasi ini.
 
 ## Fitur
 
