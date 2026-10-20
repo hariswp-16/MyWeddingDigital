@@ -178,7 +178,7 @@ Repo ini sudah ada di GitHub (`hariswp-16/MyWeddingDigital`).
    - **Framework Preset**: **Other**.
    - **Build Command**: *(kosongkan)*.
    - **Install Command**: `npm install` (bawaan).
-   - **Node.js Version**: otomatis (sudah dikunci **20.x** lewat `engines` di `package.json`).
+   - **Node.js Version**: otomatis (sudah dikunci **24.x** lewat `engines` di `package.json`).
 4. **Sebelum** klik Deploy, tambahkan **Environment Variables** (Key → Value → Add):
 
    | Key | Value |
