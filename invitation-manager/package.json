@@ -1,0 +1,19 @@
+{
+  "name": "haris-aul-wa-invitation-manager",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Haris & Aul - WhatsApp Invitation Manager: dashboard privat untuk mengelola tamu dan pengiriman undangan pernikahan via WhatsApp",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": "20.x"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "express": "^4.21.2",
+    "sql.js": "^1.13.0"
+  }
+}
