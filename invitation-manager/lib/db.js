@@ -1,88 +1,113 @@
 'use strict';
 
 /**
- * Lapisan database: SQLite via sql.js (SQLite asli yang dikompilasi ke WebAssembly,
- * murni JavaScript — tanpa kompilasi native saat instalasi).
+ * Lapisan database — DUAL BACKEND dengan satu antarmuka async:
  *
- * Seluruh data disimpan dalam SATU file (data/app.db) di server sehingga dapat
- * dipakai bersama oleh Haris dan Aul dari perangkat mana pun. Perubahan ditulis
- * ke disk secara terjadwal (debounce) dan saat proses berhenti.
+ *  1) LOKAL (default, dipakai di sandbox/preview & `npm start`):
+ *     SQLite via sql.js (WASM) yang dipersist ke satu file data/app.db.
+ *
+ *  2) REMOTE (dipakai di Vercel): libSQL/Turso lewat HTTP (@libsql/client/http,
+ *     murni JS tanpa binary native). Diaktifkan bila TURSO_DATABASE_URL di-set.
+ *
+ * Semua fungsi mengembalikan Promise agar satu kode jalan di kedua backend.
+ * PENTING untuk serverless: setiap operasi di-await sebelum merespons.
  */
 
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const initSqlJs = require('sql.js');
 const { hashPassword } = require('./auth');
+
+const REMOTE_URL = process.env.TURSO_DATABASE_URL || process.env.LIBSQL_DATABASE_URL || '';
+const REMOTE_TOKEN = process.env.TURSO_AUTH_TOKEN || process.env.LIBSQL_AUTH_TOKEN || '';
+const IS_REMOTE = Boolean(REMOTE_URL);
 
 const DATA_DIR = process.env.DB_DIR || path.join(__dirname, '..', 'data');
 const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'app.db');
 
-let db = null;
+// Nilai default (URL asli milik pengguna, sudah diverifikasi mempersonalisasi ?to=nama).
+const DEFAULT_BASE_URL = 'https://haris-aul-nikah.vercel.app';
+const DEFAULT_LINK_PATTERN = '{base_url}/?to={nama}';
+
+let impl = null; // { run, get, all, exec, batch }
+
+// ---------- Backend 1: sql.js (lokal) ----------
+
+let sqljsDb = null;
 let saveTimer = null;
 
-function persist() {
-  if (!db) return;
-  const data = db.export();
+function persistSqljs() {
+  if (!sqljsDb) return;
+  const data = sqljsDb.export();
   const tmp = `${DB_PATH}.tmp`;
   fs.writeFileSync(tmp, Buffer.from(data));
   fs.renameSync(tmp, DB_PATH);
 }
-
 function scheduleSave() {
   if (saveTimer) return;
-  saveTimer = setTimeout(() => { saveTimer = null; persist(); }, 120);
+  saveTimer = setTimeout(() => { saveTimer = null; persistSqljs(); }, 120);
   if (typeof saveTimer.unref === 'function') saveTimer.unref();
 }
-
-function lastId() {
-  const res = db.exec('SELECT last_insert_rowid() AS id');
-  return res.length ? res[0].values[0][0] : 0;
+function lastIdSqljs() {
+  const r = sqljsDb.exec('SELECT last_insert_rowid() AS id');
+  return r.length ? r[0].values[0][0] : 0;
+}
+function makeSqljs() {
+  return {
+    async run(sql, args = []) {
+      sqljsDb.run(sql, args);
+      const info = { changes: sqljsDb.getRowsModified(), lastInsertRowid: lastIdSqljs() };
+      scheduleSave();
+      return info;
+    },
+    async get(sql, args = []) {
+      const st = sqljsDb.prepare(sql);
+      try { if (args.length) st.bind(args); return st.step() ? st.getAsObject() : undefined; }
+      finally { st.free(); }
+    },
+    async all(sql, args = []) {
+      const st = sqljsDb.prepare(sql);
+      try { if (args.length) st.bind(args); const out = []; while (st.step()) out.push(st.getAsObject()); return out; }
+      finally { st.free(); }
+    },
+    async exec(sql) { sqljsDb.exec(sql); scheduleSave(); },
+    async batch(stmts) {
+      sqljsDb.run('BEGIN');
+      try { for (const s of stmts) sqljsDb.run(s.sql, s.args || []); sqljsDb.run('COMMIT'); scheduleSave(); }
+      catch (e) { sqljsDb.run('ROLLBACK'); throw e; }
+    },
+  };
 }
 
+// ---------- Backend 2: libSQL / Turso (remote, HTTP) ----------
+
+function toPlain(v) { return typeof v === 'bigint' ? Number(v) : v; }
+function makeLibsql(client) {
+  const norm = (res) => res.rows.map((row) => {
+    const o = {};
+    res.columns.forEach((c, i) => { o[c] = toPlain(row[i]); });
+    return o;
+  });
+  return {
+    async run(sql, args = []) {
+      const res = await client.execute({ sql, args });
+      return { changes: Number(res.rowsAffected || 0), lastInsertRowid: res.lastInsertRowid != null ? Number(res.lastInsertRowid) : 0 };
+    },
+    async get(sql, args = []) { const rows = norm(await client.execute({ sql, args })); return rows[0]; },
+    async all(sql, args = []) { return norm(await client.execute({ sql, args })); },
+    async exec(sql) { await client.executeMultiple(sql); },
+    async batch(stmts) { await client.batch(stmts.map((s) => ({ sql: s.sql, args: s.args || [] })), 'write'); },
+  };
+}
+
+// ---------- Antarmuka publik (proxy ke impl aktif) ----------
+
 const api = {
-  run(sql, params = []) {
-    db.run(sql, params);
-    const info = { changes: db.getRowsModified(), lastInsertRowid: lastId() };
-    scheduleSave();
-    return info;
-  },
-  get(sql, params = []) {
-    const stmt = db.prepare(sql);
-    try {
-      if (params.length) stmt.bind(params);
-      if (stmt.step()) return stmt.getAsObject();
-      return undefined;
-    } finally {
-      stmt.free();
-    }
-  },
-  all(sql, params = []) {
-    const stmt = db.prepare(sql);
-    try {
-      if (params.length) stmt.bind(params);
-      const rows = [];
-      while (stmt.step()) rows.push(stmt.getAsObject());
-      return rows;
-    } finally {
-      stmt.free();
-    }
-  },
-  exec(sql) { db.exec(sql); scheduleSave(); },
-  transaction(fn) {
-    return (...args) => {
-      db.run('BEGIN');
-      try {
-        const result = fn(...args);
-        db.run('COMMIT');
-        scheduleSave();
-        return result;
-      } catch (e) {
-        db.run('ROLLBACK');
-        throw e;
-      }
-    };
-  },
+  run: (sql, args) => impl.run(sql, args),
+  get: (sql, args) => impl.get(sql, args),
+  all: (sql, args) => impl.all(sql, args),
+  exec: (sql) => impl.exec(sql),
+  batch: (stmts) => impl.batch(stmts),
 };
 
 // ---------- Skema ----------
@@ -134,8 +159,6 @@ CREATE INDEX IF NOT EXISTS idx_guests_status ON guests(status);
 CREATE INDEX IF NOT EXISTS idx_guests_group ON guests(group_name);
 `;
 
-// ---------- Seed awal (hanya saat database masih kosong) ----------
-
 const DEFAULT_TEMPLATE = `Assalamu'alaikum Warahmatullahi Wabarakatuh,
 
 Kepada Yth. {nama},
@@ -154,11 +177,6 @@ Wassalamu'alaikum Warahmatullahi Wabarakatuh.
 Kami yang berbahagia,
 Haris & Aul`;
 
-// Situs undangan live (URL asli dari pengguna, sudah diverifikasi mempersonalisasi
-// sapaan "Dear, Nama Tamu" melalui parameter ?to=nama).
-const DEFAULT_BASE_URL = 'https://haris-aul-nikah.vercel.app';
-const DEFAULT_LINK_PATTERN = '{base_url}/?to={nama}';
-
 const SAMPLE_GUESTS = [
   { name: 'Budi Santoso', phone: '6281234567001', group: 'Keluarga Haris' },
   { name: 'Siti Rahayu', phone: '6281234567002', group: 'Keluarga Haris' },
@@ -174,100 +192,103 @@ const SAMPLE_GUESTS = [
   { name: 'Yusuf Maulana', phone: '6281234567012', group: 'Sahabat' },
 ];
 
-function genCode() {
+async function genCode(taken) {
   let code = '';
   do {
     code = crypto.randomBytes(4).toString('hex').slice(0, 6);
-  } while (api.get('SELECT 1 AS x FROM guests WHERE code = ?', [code]));
+    if (taken && taken.has(code)) continue;
+    // eslint-disable-next-line no-await-in-loop
+  } while (await api.get('SELECT 1 AS x FROM guests WHERE code = ?', [code]));
+  if (taken) taken.add(code);
   return code;
 }
 
-function logActivity(username, action, detail = '') {
-  api.run('INSERT INTO activity (username, action, detail) VALUES (?, ?, ?)', [username, action, detail]);
+async function logActivity(username, action, detail = '') {
+  await api.run('INSERT INTO activity (username, action, detail) VALUES (?, ?, ?)', [username, action, detail]);
 }
 
-function ensureSeed() {
-  const userCount = api.get('SELECT COUNT(*) AS c FROM users').c;
-  if (userCount === 0) {
+async function ensureSeed() {
+  const userCount = (await api.get('SELECT COUNT(*) AS c FROM users')).c;
+  if (Number(userCount) === 0) {
     const users = [
       { username: 'haris', display_name: 'Haris', password: process.env.HARIS_PASSWORD || 'haris123' },
       { username: 'aul', display_name: 'Aul', password: process.env.AUL_PASSWORD || 'aul123' },
     ];
     for (const u of users) {
-      api.run('INSERT INTO users (username, display_name, password_hash) VALUES (?, ?, ?)',
+      // eslint-disable-next-line no-await-in-loop
+      await api.run('INSERT INTO users (username, display_name, password_hash) VALUES (?, ?, ?)',
         [u.username, u.display_name, hashPassword(u.password)]);
     }
     console.log('[seed] Pengguna haris & aul dibuat.');
   }
 
-  if (!api.get('SELECT 1 AS x FROM template WHERE id = 1')) {
-    api.run('INSERT INTO template (id, body, updated_at, updated_by) VALUES (1, ?, datetime(\'now\'), \'sistem\')',
+  if (!(await api.get('SELECT 1 AS x FROM template WHERE id = 1'))) {
+    await api.run("INSERT INTO template (id, body, updated_at, updated_by) VALUES (1, ?, datetime('now'), 'sistem')",
       [DEFAULT_TEMPLATE]);
     console.log('[seed] Template pesan default dibuat.');
   }
 
-  const upsertSetting = (key, value) => api.run(`
-    INSERT INTO settings (key, value) VALUES (?, ?)
-    ON CONFLICT(key) DO NOTHING
-  `, [key, value]);
-  // Default: situs undangan live milik pengguna (URL asli, sudah diverifikasi
-  // mempersonalisasi sapaan via parameter ?to=nama).
-  upsertSetting('base_url', DEFAULT_BASE_URL);
-  upsertSetting('link_pattern', DEFAULT_LINK_PATTERN);
+  const upsertSetting = (key, value) => ({
+    sql: 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING',
+    args: [key, value],
+  });
+  await api.batch([
+    upsertSetting('base_url', DEFAULT_BASE_URL),
+    upsertSetting('link_pattern', DEFAULT_LINK_PATTERN),
+  ]);
 
-  // Migrasi: bila pengguna belum pernah mengatur URL (masih kosong) dan pola
-  // masih default lama (hosted), arahkan ke situs live.
-  const baseRow = api.get("SELECT value FROM settings WHERE key = 'base_url'");
-  const patternRow = api.get("SELECT value FROM settings WHERE key = 'link_pattern'");
+  // Migrasi: bila URL belum diatur & pola masih default hosted lama, arahkan ke situs live.
+  const baseRow = await api.get("SELECT value FROM settings WHERE key = 'base_url'");
+  const patternRow = await api.get("SELECT value FROM settings WHERE key = 'link_pattern'");
   const oldPatterns = ['{base_url}/?u={kode}', '{base_url}/u/{kode}'];
   if (baseRow && String(baseRow.value).trim() === '' && patternRow && oldPatterns.includes(patternRow.value)) {
-    api.run('UPDATE settings SET value = ? WHERE key = ?', [DEFAULT_BASE_URL, 'base_url']);
-    api.run('UPDATE settings SET value = ? WHERE key = ?', [DEFAULT_LINK_PATTERN, 'link_pattern']);
+    await api.run('UPDATE settings SET value = ? WHERE key = ?', [DEFAULT_BASE_URL, 'base_url']);
+    await api.run('UPDATE settings SET value = ? WHERE key = ?', [DEFAULT_LINK_PATTERN, 'link_pattern']);
   }
 
-  const guestCount = api.get('SELECT COUNT(*) AS c FROM guests').c;
-  if (guestCount === 0) {
-    const seedAll = api.transaction(() => {
-      SAMPLE_GUESTS.forEach((g, i) => {
-        // Dua tamu dicontohkan sudah terkirim agar alur pencatatan terlihat.
-        const sentBy = i === 5 ? 'Haris' : i === 8 ? 'Aul' : null;
-        api.run(`
-          INSERT INTO guests (name, phone, group_name, status, sender, sent_at, code)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-        `, [
-          g.name, g.phone, g.group,
-          sentBy ? 'sent' : 'pending',
-          sentBy,
-          sentBy ? new Date().toISOString() : null,
-          genCode(),
-        ]);
+  const guestCount = (await api.get('SELECT COUNT(*) AS c FROM guests')).c;
+  if (Number(guestCount) === 0) {
+    const taken = new Set();
+    const stmts = [];
+    for (let i = 0; i < SAMPLE_GUESTS.length; i++) {
+      const g = SAMPLE_GUESTS[i];
+      const sentBy = i === 5 ? 'Haris' : i === 8 ? 'Aul' : null;
+      // eslint-disable-next-line no-await-in-loop
+      const code = await genCode(taken);
+      stmts.push({
+        sql: 'INSERT INTO guests (name, phone, group_name, status, sender, sent_at, code) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        args: [g.name, g.phone, g.group, sentBy ? 'sent' : 'pending', sentBy, sentBy ? new Date().toISOString() : null, code],
       });
-    });
-    seedAll();
+    }
+    await api.batch(stmts);
     console.log(`[seed] ${SAMPLE_GUESTS.length} tamu contoh dibuat.`);
   }
 }
 
 async function initDb() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const SQL = await initSqlJs();
-  if (fs.existsSync(DB_PATH)) {
-    db = new SQL.Database(fs.readFileSync(DB_PATH));
-    console.log(`[db] Database dimuat dari ${DB_PATH}`);
+  if (IS_REMOTE) {
+    // eslint-disable-next-line global-require
+    const { createClient } = require('@libsql/client/http');
+    const client = createClient({ url: REMOTE_URL, authToken: REMOTE_TOKEN || undefined });
+    impl = makeLibsql(client);
+    console.log('[db] Backend: libSQL/Turso (remote HTTP).');
   } else {
-    db = new SQL.Database();
-    console.log('[db] Database baru dibuat.');
+    // eslint-disable-next-line global-require
+    const initSqlJs = require('sql.js');
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const SQL = await initSqlJs();
+    sqljsDb = fs.existsSync(DB_PATH) ? new SQL.Database(fs.readFileSync(DB_PATH)) : new SQL.Database();
+    sqljsDb.run('PRAGMA foreign_keys = ON;');
+    impl = makeSqljs();
+    console.log(`[db] Backend: SQLite lokal (sql.js) di ${DB_PATH}`);
+    for (const sig of ['SIGINT', 'SIGTERM']) {
+      process.on(sig, () => { try { persistSqljs(); } catch { /* ignore */ } process.exit(0); });
+    }
+    process.on('exit', () => { try { persistSqljs(); } catch { /* ignore */ } });
   }
-  db.run('PRAGMA foreign_keys = ON;');
-  db.exec(SCHEMA);
-  ensureSeed();
-  persist();
-
-  // Pastikan semua perubahan tersimpan saat proses berhenti.
-  for (const sig of ['SIGINT', 'SIGTERM']) {
-    process.on(sig, () => { try { persist(); } catch { /* ignore */ } process.exit(0); });
-  }
-  process.on('exit', () => { try { persist(); } catch { /* ignore */ } });
+  await impl.exec(SCHEMA);
+  await ensureSeed();
+  if (!IS_REMOTE) persistSqljs();
 }
 
-module.exports = { initDb, api, genCode, logActivity, persist };
+module.exports = { initDb, api, genCode, logActivity, persistSqljs, IS_REMOTE };

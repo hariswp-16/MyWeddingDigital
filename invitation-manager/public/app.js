@@ -274,7 +274,7 @@ async function ensureSettings() {
 
 function buildInviteLink(settings, guest, baseOverride) {
   const base = String(baseOverride || settings.base_url || '').trim().replace(/\/+$/, '');
-  const pattern = String(settings.link_pattern || '').trim() || '{base_url}/u/{kode}';
+  const pattern = String(settings.link_pattern || '').trim() || '{base_url}/?to={nama}';
   return pattern
     .split('{base_url}').join(base)
     .split('{kode}').join(guest.code || '')
@@ -643,15 +643,15 @@ async function renderInvitation() {
   const view = $('#view');
   view.innerHTML = '<p>Memuat…</p>';
   try {
-    const [inv, guests, settings] = await Promise.all([
-      api('/api/invitation'), api('/api/guests'), api('/api/settings'),
+    const [guests, settings] = await Promise.all([
+      api('/api/guests'), api('/api/settings'),
     ]);
     state.settings = settings;
     const configured = Boolean((settings.base_url || '').trim());
 
     function linkFor(guest) {
-      if (!guest) return '#';
-      return configured ? buildInviteLink(settings, guest) : `/u/${encodeURIComponent(guest.code)}`;
+      if (!guest || !configured) return '';
+      return buildInviteLink(settings, guest);
     }
     const sampleGuest = guests[0] || { name: 'Nama Tamu', code: '' };
     const sampleLink = linkFor(sampleGuest);
@@ -679,40 +679,25 @@ async function renderInvitation() {
       </div>` : `
       <div class="warn-box">⚠ URL dasar belum diatur, jadi tautan personal masih memakai salinan di aplikasi ini (<code>/u/{kode}</code>). Buka <b>Pengaturan</b> dan isi URL Vercel Anda (mis. <code>https://haris-aul-nikah.vercel.app</code>) dengan pola <code>{base_url}/?to={nama}</code> agar tautan mengarah ke situs live.</div>`}
 
-      <div class="two-col">
-        <div class="card">
-          <h3>Pratinjau sebagai tamu</h3>
-          <div class="field">
-            <label for="inv-guest">Pilih tamu</label>
-            <select id="inv-guest">
-              ${guests.map((g) => `<option value="${esc(g.code)}" data-id="${g.id}" data-name="${esc(g.name)}">${esc(g.name)}${g.group_name ? ` (${esc(g.group_name)})` : ''}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label for="inv-link">Tautan personal tamu ini</label>
-            <input id="inv-link" type="text" readonly value="${esc(sampleLink)}" style="font-size:.82rem">
-          </div>
-          <iframe id="inv-frame" title="Pratinjau undangan" style="width:100%;height:440px;border:1px solid var(--line);border-radius:12px;background:#fff"></iframe>
-          <div class="hint" style="color:var(--muted);font-size:.78rem;margin-top:6px">
-            Bila pratinjau di atas kosong (situs live memblokir iframe), gunakan tombol "Buka di tab baru".
-          </div>
-          <div class="btn-row" style="margin-top:10px">
-            <a class="btn small" id="inv-open" href="${esc(sampleLink)}" target="_blank" rel="noopener" style="text-decoration:none">↗ Buka di tab baru</a>
-            <button class="btn ghost small" id="inv-copy">🔗 Salin tautan</button>
-          </div>
+      <div class="card">
+        <h3>Pratinjau sebagai tamu</h3>
+        <div class="field">
+          <label for="inv-guest">Pilih tamu</label>
+          <select id="inv-guest">
+            ${guests.map((g) => `<option value="${esc(g.code)}" data-id="${g.id}" data-name="${esc(g.name)}">${esc(g.name)}${g.group_name ? ` (${esc(g.group_name)})` : ''}</option>`).join('')}
+          </select>
         </div>
-
-        <div class="card">
-          <h3>Salinan template di aplikasi <span class="badge gold">${esc(fmtSize(inv.size))}</span></h3>
-          <p style="color:var(--muted);font-size:.9rem;line-height:1.7;margin:0 0 12px">
-            Aplikasi ini menyimpan salinan template (foto & font ter-embed) sebagai
-            <b>cadangan</b> dan memakainya bila URL dasar belum diatur. Personalisasi nama
-            tetap berjalan. Terakhir diperbarui ${inv.updated_at ? esc(fmtDate(inv.updated_at)) : '-'}
-            oleh ${esc(inv.updated_by || '-')}.
-          </p>
-          <div class="btn-row">
-            <button class="btn ghost" id="inv-download">⬇ Unduh HTML salinan</button>
-          </div>
+        <div class="field">
+          <label for="inv-link">Tautan personal tamu ini</label>
+          <input id="inv-link" type="text" readonly value="${esc(sampleLink)}" style="font-size:.82rem">
+        </div>
+        ${configured ? `<iframe id="inv-frame" title="Pratinjau undangan" style="width:100%;height:440px;border:1px solid var(--line);border-radius:12px;background:#fff"></iframe>
+        <div class="hint" style="color:var(--muted);font-size:.78rem;margin-top:6px">
+          Bila pratinjau di atas kosong (situs live memblokir iframe), gunakan tombol "Buka di tab baru".
+        </div>` : `<div class="hint" style="color:var(--muted);font-size:.82rem">Atur URL dasar di <b>Pengaturan</b> untuk melihat pratinjau situs live.</div>`}
+        <div class="btn-row" style="margin-top:10px">
+          <a class="btn small" id="inv-open" href="${esc(sampleLink)}" target="_blank" rel="noopener" style="text-decoration:none">↗ Buka di tab baru</a>
+          <button class="btn ghost small" id="inv-copy">🔗 Salin tautan</button>
         </div>
       </div>
     `;
@@ -733,8 +718,7 @@ async function renderInvitation() {
       const url = linkFor(g);
       linkInput.value = url;
       openLink.href = url;
-      frame.removeAttribute('srcdoc');
-      frame.src = url;
+      if (frame && url) { frame.removeAttribute('srcdoc'); frame.src = url; }
     }
     guestSel.addEventListener('change', updatePreview);
     updatePreview();
@@ -742,10 +726,6 @@ async function renderInvitation() {
     $('#inv-copy').addEventListener('click', () => {
       const g = currentGuest();
       if (g) copyInviteLink(g);
-    });
-    $('#inv-download').addEventListener('click', async () => {
-      try { await downloadFile('/api/invitation/download', 'undangan-haris-aul.html'); }
-      catch (e) { errToast(e); }
     });
     const gotoBtn = $('#inv-goto-settings');
     if (gotoBtn) gotoBtn.addEventListener('click', () => setView('settings'));
@@ -867,23 +847,20 @@ async function renderSettings() {
         <h3>🔗 Tautan undangan personal</h3>
         ${configured
           ? ''
-          : '<div class="warn-box">⚠ URL dasar <b>belum diatur</b>, jadi placeholder <code>{link}</code> pada pesan WA masih menampilkan teks penanda. Karena halaman undangan kini terpasang di aplikasi ini (menu <b>Undangan</b>), Anda bisa langsung memakai URL aplikasi ini dengan tombol di bawah, atau menunggu URL final bila aplikasi di-deploy ke domain sendiri.</div>'}
+          : '<div class="warn-box">⚠ URL dasar <b>belum diatur</b>, jadi placeholder <code>{link}</code> pada pesan WA masih menampilkan teks penanda dan tautan personal belum bisa dibuka. Isi URL situs undangan Anda (mis. <code>https://haris-aul-nikah.vercel.app</code>) lalu simpan.</div>'}
         <div id="set-error"></div>
         <form id="set-form">
           <div class="field">
-            <label for="s-base">URL dasar aplikasi / website undangan</label>
-            <input id="s-base" type="url" placeholder="https://undangan-haris-aul.example.com" value="${esc(settings.base_url)}">
-            <div class="hint">
-              <button type="button" class="btn ghost small" id="s-use-current" style="margin-top:6px">📍 Gunakan URL aplikasi ini (${esc(location.origin)})</button>
-            </div>
+            <label for="s-base">URL dasar situs undangan</label>
+            <input id="s-base" type="url" placeholder="https://haris-aul-nikah.vercel.app" value="${esc(settings.base_url)}">
+            <div class="hint">Isi alamat situs undangan Anda (mis. URL Vercel). Tautan personal tiap tamu dibangun dari sini.</div>
           </div>
           <div class="field">
             <label for="s-pattern">Pola tautan personal</label>
             <input id="s-pattern" type="text" value="${esc(settings.link_pattern)}">
             <div class="hint">
               Token: <code>{base_url}</code> (wajib), <code>{nama}</code> nama tamu (URL-encoded), <code>{kode}</code> kode unik tiap tamu.<br>
-              Situs eksternal yg personalisasi via parameter nama (mis. Vercel Anda): <code>{base_url}/?to={nama}</code><br>
-              Salinan di aplikasi ini (via kode tamu): <code>{base_url}/u/{kode}</code><br>
+              Disarankan untuk situs live yang personalisasi via parameter nama (mis. Vercel Anda): <code>{base_url}/?to={nama}</code><br>
               Contoh hasil: <code>${esc(settings.base_url || 'https://haris-aul-nikah.vercel.app')}/?to=Budi%20Santoso</code>
             </div>
           </div>
@@ -917,11 +894,6 @@ async function renderSettings() {
         </p>
       </div>
     `;
-
-    $('#s-use-current').addEventListener('click', () => {
-      $('#s-base').value = location.origin;
-      toast('URL aplikasi disalin ke kolom — klik Simpan untuk mengaktifkan.');
-    });
 
     $('#set-form').addEventListener('submit', async (e) => {
       e.preventDefault();
