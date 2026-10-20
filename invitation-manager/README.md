@@ -106,45 +106,114 @@ Lihat `.env.example`. Ringkasan:
 | `SESSION_DAYS` | `7` | Masa berlaku sesi (hari). |
 | `DB_PATH` | `data/app.db` | Lokasi file sql.js lokal. |
 
-## ☁️ Deploy ke Vercel + Turso
+## ☁️ Deploy ke Vercel + Turso (step by step)
 
-Dashboard bisa di-deploy ke Vercel (serverless). Karena filesystem Vercel bersifat sementara
-(ephemeral) dan read-only, aplikasi memakai **Turso** (libSQL hosted) agar data persisten dan
-dibagi. Semua konfigurasi deploy **sudah disiapkan** di repo ini.
+Dashboard dijalankan di **Vercel** (serverless). Karena filesystem Vercel sementara
+(ephemeral) & read-only, aplikasi memakai database hosted **Turso** (libSQL) agar data
+**persisten** dan **dibagi kedua pengguna**. Semua konfigurasi deploy **sudah disiapkan** di
+repo ini — Anda tinggal membuat DB Turso lalu menghubungkannya di Vercel.
 
-### 1) Buat database Turso
+Alur singkat: **(A)** Buat DB Turso → dapat *URL* & *token* → **(B)** Impor repo di Vercel,
+set *Root Directory* + *Environment Variables* → Deploy → **(C)** Verifikasi.
 
-Lewat [dashboard Turso](https://turso.tech/app) **atau** CLI:
+---
+
+### A. Buat database Turso
+
+Bisa lewat **web** (paling mudah, tanpa terminal) atau **CLI**. Hasilnya sama: sebuah
+**Database URL** dan sebuah **Auth Token**.
+
+#### Opsi A1 — Lewat web (disarankan)
+
+1. Buka **https://turso.tech** → **Sign Up** (bisa pakai akun GitHub).
+2. Setelah masuk, buka **https://turso.tech/app** → **Create Database**.
+3. **Nama**: mis. `haris-aul`. **Region/Location**: pilih **Washington D.C. (`iad`)** agar
+   selaras dengan server Vercel paket gratis (US East) sehingga respons tercepat;
+   **Singapore (`sin`)** juga boleh.
+4. Pilih paket **Free** → **Create**.
+5. Buka database yang baru dibuat, cari bagian **Connect** / **Credentials**:
+   - Salin **URL** — bentuknya `https://haris-aul-<org>.turso.io`.
+   - Klik **Create Token** → salin **token**-nya (string panjang).
+
+#### Opsi A2 — Lewat CLI (terminal)
 
 ```bash
-curl -sSfL https://get.tur.so/install.sh | bash   # pasang CLI (sekali)
-turso auth signup                                  # atau: turso auth login
+# 1. Pasang Turso CLI (sekali saja)
+curl -sSfL https://get.tur.so/install.sh | bash
+#    tutup lalu buka lagi terminal agar perintah `turso` dikenali
 
-turso db create haris-aul                          # buat database
-turso db show haris-aul --url                      # → https://haris-aul-<org>.turso.io
-turso db tokens create haris-aul                   # → token read/write
+# 2. Daftar / login
+turso auth signup           # atau: turso auth login
+
+# 3. Buat database (iad = US East selaras Vercel; atau sin = Singapore)
+turso db create haris-aul --location iad
+
+# 4. Ambil URL database
+turso db show haris-aul --url
+#    → https://haris-aul-<org>.turso.io      (SALIN ini)
+
+# 5. Buat token baca/tulis
+turso db tokens create haris-aul
+#    → string token panjang                  (SALIN ini)
 ```
 
-Catat **URL** dan **token**-nya.
+> 📌 **Simpan dua nilai ini** — akan ditempel di Vercel pada bagian B:
+> `TURSO_DATABASE_URL` = `https://haris-aul-<org>.turso.io` · `TURSO_AUTH_TOKEN` = token.
 
-### 2) Deploy ke Vercel
+---
 
-1. Repo ini sudah di GitHub. Buka [vercel.com/new](https://vercel.com/new) → **Import** repo.
-2. Di pengaturan proyek, set **Root Directory** = `invitation-manager`
-   (aplikasi ada di subfolder itu; `vercel.json`, `api/`, dan `public/` ada di dalamnya).
-3. Framework Preset: **Other**. Build Command: *(kosong)*. Install Command: `npm install`.
-   Runtime Node otomatis **20.x** (lihat `engines` di `package.json`).
-4. Tambahkan **Environment Variables** (Settings → Environment Variables):
-   - `TURSO_DATABASE_URL` = `https://haris-aul-<org>.turso.io`
-   - `TURSO_AUTH_TOKEN` = token dari langkah 1
-   - `HARIS_PASSWORD` = password kuat (untuk seed awal)
-   - `AUL_PASSWORD` = password kuat (untuk seed awal)
-5. Klik **Deploy**.
+### B. Deploy ke Vercel
 
-Pada request pertama, aplikasi otomatis membuat tabel + seed (pengguna, template, pengaturan,
-tamu contoh) di Turso.
+Repo ini sudah ada di GitHub (`hariswp-16/MyWeddingDigital`).
 
-### Cara kerja deploy (sudah dikonfigurasi)
+1. Buka **https://vercel.com/new** → masuk dengan **GitHub** → izinkan Vercel mengakses repo.
+2. Cari repo **MyWeddingDigital** → klik **Import**.
+3. Di layar **Configure Project** (bagian paling penting):
+   - **Root Directory**: klik **Edit**, isi persis:
+     ```
+     invitation-manager
+     ```
+     ⚠️ **Wajib.** Aplikasi ada di subfolder `invitation-manager/` (di sinilah `vercel.json`,
+     `api/`, dan `public/` berada). Tanpa ini, deploy gagal atau salah saji.
+   - **Framework Preset**: **Other**.
+   - **Build Command**: *(kosongkan)*.
+   - **Install Command**: `npm install` (bawaan).
+   - **Node.js Version**: otomatis (sudah dikunci **20.x** lewat `engines` di `package.json`).
+4. **Sebelum** klik Deploy, tambahkan **Environment Variables** (Key → Value → Add):
+
+   | Key | Value |
+   |---|---|
+   | `TURSO_DATABASE_URL` | `https://haris-aul-<org>.turso.io` (dari bagian A) |
+   | `TURSO_AUTH_TOKEN` | token Turso (dari bagian A) |
+   | `HARIS_PASSWORD` | password kuat untuk pengguna `haris` |
+   | `AUL_PASSWORD` | password kuat untuk pengguna `aul` |
+
+5. Klik **Deploy**. Tunggu 1–2 menit. Anda dapat URL seperti
+   `https://myweddingdigital-xxxx.vercel.app`.
+
+> 💡 **Sudah terlanjur deploy tapi lupa isi env var?** Buka **Settings → Environment
+> Variables**, tambahkan, lalu **Redeploy** (tab Deployments → menu ⋯ → Redeploy).
+
+---
+
+### C. Verifikasi
+
+1. Buka URL Vercel → muncul **halaman login**.
+2. Login `haris` + `HARIS_PASSWORD` yang Anda tentukan.
+3. Pastikan daftar tamu, statistik, dan tautan personal tiap tamu mengarah ke
+   `https://haris-aul-nikah.vercel.app/?to=...`; buka `/u/{kode}` → ter-redirect ke situs live.
+4. **Pastikan memakai Turso (bukan sql.js):** di Vercel Dashboard → project → **Deployments**
+   → deployment aktif → **Functions** → **Logs**, cari baris:
+   `[db] Backend: libSQL/Turso (remote HTTP).`
+5. **Uji persistensi:** tambah satu tamu, lalu **Redeploy** (atau tunggu cold-start). Bila tamu
+   itu masih ada, Turso bekerja benar.
+
+Pada **request pertama**, aplikasi otomatis membuat tabel + seed (pengguna `haris`/`aul`,
+template WA, pengaturan ke situs live, 12 tamu contoh) ke Turso.
+
+---
+
+### Cara kerja deploy (sudah dikonfigurasi di repo)
 
 - `api/index.js` — mengekspor aplikasi Express sebagai handler serverless Vercel.
 - `vercel.json` — meneruskan **semua** request (`/(.*)`) ke fungsi itu, dan menyertakan
@@ -153,15 +222,16 @@ tamu contoh) di Turso.
   DB dilakukan lazy dan di-cache per instance hangat.
 - `@libsql/client/http` — murni JS, tanpa binary native yang merepotkan build Vercel.
 
-### Verifikasi setelah deploy
+### Catatan penting & jebakan umum
 
-- Buka URL Vercel → muncul halaman login.
-- Login `haris`/`aul` (password dari env var).
-- Cek daftar tamu, tautan personal ke `https://haris-aul-nikah.vercel.app/?to=...`, dan
-  buka `/u/{kode}` → ter-redirect ke situs live.
-
-> **Penting:** `HARIS_PASSWORD`/`AUL_PASSWORD` hanya dipakai saat DB Turso **pertama kali**
-> dibuat. Setelah itu, ganti password lewat menu **Pengaturan** di dashboard.
+- **Root Directory = `invitation-manager`** — penyebab #1 deploy gagal bila terlewat.
+- **`TURSO_DATABASE_URL` wajib diisi.** Bila kosong, aplikasi jatuh ke sql.js yang **tidak
+  bisa menyimpan** di Vercel → semua data tereset setiap cold-start.
+- `HARIS_PASSWORD`/`AUL_PASSWORD` hanya dipakai saat DB Turso **pertama kali** dibuat;
+  setelah itu ganti lewat menu **Pengaturan** di dashboard.
+- **Region:** pilih region Turso yang dekat dengan server Vercel (US East / `iad`) agar
+  respons cepat; paket gratis Vercel menjalankan fungsi di US East.
+- Setelah lancar, Anda bisa memasang **domain sendiri** (Settings → Domains).
 
 ## Format CSV impor
 
