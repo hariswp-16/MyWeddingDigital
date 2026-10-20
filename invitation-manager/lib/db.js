@@ -154,6 +154,11 @@ Wassalamu'alaikum Warahmatullahi Wabarakatuh.
 Kami yang berbahagia,
 Haris & Aul`;
 
+// Situs undangan live (URL asli dari pengguna, sudah diverifikasi mempersonalisasi
+// sapaan "Dear, Nama Tamu" melalui parameter ?to=nama).
+const DEFAULT_BASE_URL = 'https://haris-aul-nikah.vercel.app';
+const DEFAULT_LINK_PATTERN = '{base_url}/?to={nama}';
+
 const SAMPLE_GUESTS = [
   { name: 'Budi Santoso', phone: '6281234567001', group: 'Keluarga Haris' },
   { name: 'Siti Rahayu', phone: '6281234567002', group: 'Keluarga Haris' },
@@ -205,16 +210,19 @@ function ensureSeed() {
     INSERT INTO settings (key, value) VALUES (?, ?)
     ON CONFLICT(key) DO NOTHING
   `, [key, value]);
-  // URL dasar sengaja dikosongkan — diisi SETELAH website undangan tayang.
-  upsertSetting('base_url', '');
-  upsertSetting('link_pattern', '{base_url}/u/{kode}');
+  // Default: situs undangan live milik pengguna (URL asli, sudah diverifikasi
+  // mempersonalisasi sapaan via parameter ?to=nama).
+  upsertSetting('base_url', DEFAULT_BASE_URL);
+  upsertSetting('link_pattern', DEFAULT_LINK_PATTERN);
 
-  // Halaman undangan kini dihosting di aplikasi ini (/u/{kode}).
-  // Bila pengguna belum pernah mengatur URL & pola masih default lama, perbarui.
+  // Migrasi: bila pengguna belum pernah mengatur URL (masih kosong) dan pola
+  // masih default lama (hosted), arahkan ke situs live.
   const baseRow = api.get("SELECT value FROM settings WHERE key = 'base_url'");
   const patternRow = api.get("SELECT value FROM settings WHERE key = 'link_pattern'");
-  if (baseRow && String(baseRow.value).trim() === '' && patternRow && patternRow.value === '{base_url}/?u={kode}') {
-    api.run("UPDATE settings SET value = '{base_url}/u/{kode}' WHERE key = 'link_pattern'");
+  const oldPatterns = ['{base_url}/?u={kode}', '{base_url}/u/{kode}'];
+  if (baseRow && String(baseRow.value).trim() === '' && patternRow && oldPatterns.includes(patternRow.value)) {
+    api.run('UPDATE settings SET value = ? WHERE key = ?', [DEFAULT_BASE_URL, 'base_url']);
+    api.run('UPDATE settings SET value = ? WHERE key = ?', [DEFAULT_LINK_PATTERN, 'link_pattern']);
   }
 
   const guestCount = api.get('SELECT COUNT(*) AS c FROM guests').c;
